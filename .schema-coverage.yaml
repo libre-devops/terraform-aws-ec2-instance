@@ -1,0 +1,19 @@
+# Provider arguments and blocks this module deliberately does not expose.
+#
+# `just schema-coverage` (and CI) compares every resource in the module with the provider schema and
+# fails on any argument or block the module does not set, any deprecated or removed one it still
+# sets, and a missing timeouts block. A deprecated argument that is left out is not a gap. A gap
+# left on purpose is listed here with the reason, so the decision is reviewed in the pull request.
+# path is the resource type, then the argument or block, with nested blocks separated by dots. An
+# entry that no longer matches a gap fails the check too.
+
+exclusions:
+  - path: aws_instance.security_groups
+    reason: >-
+      Takes security groups by name, for the default VPC and EC2-Classic only. This module always
+      launches into a subnet, where the provider asks for vpc_security_group_ids.
+  - path: aws_instance.volume_tags
+    reason: >-
+      It reads the tags of every volume attached to the instance, so the data volumes, which have
+      tags of their own, would show as a change at every plan. The provider also refuses it beside
+      root_block_device tags, which is where this module puts the tags of the root volume.
