@@ -1,9 +1,14 @@
 data "aws_partition" "current" {}
 
-# The current Amazon Linux 2023 image for arm64, whose id AWS publishes as a public parameter. A newer
-# image replaces the instance at the next apply: put an image id in ami to stay on one.
-data "aws_ssm_parameter" "al2023" {
-  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
+# The newest Amazon Linux 2023 image, for the processor of the instance type. A newer image replaces
+# the instance at the next apply: give the image a name here to stay on one.
+module "ami" {
+  source  = "libre-devops/ami-calculator/aws"
+  version = "~> 6.0"
+
+  images = {
+    "AmazonLinux2023" = { instance_type = "t4g.nano" }
+  }
 }
 
 # The zones of the region that every account has: Local Zones, which are opted in to, are left out.
@@ -118,7 +123,7 @@ module "ec2_instance" {
 
   instances = {
     (local.instance_name) = {
-      ami                    = data.aws_ssm_parameter.al2023.insecure_value
+      ami                    = module.ami.ids["AmazonLinux2023"]
       instance_type          = "t4g.nano"
       subnet_id              = module.vpc.subnet_ids["${local.vpc_name}/private-a"]
       availability_zone      = module.vpc.subnet_availability_zones["${local.vpc_name}/private-a"]

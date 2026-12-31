@@ -35,9 +35,14 @@ The plan warns that the instance has no instance profile, so there is no Session
 ## Example configuration
 
 ```hcl
-# The current Amazon Linux 2023 image for arm64, whose id AWS publishes as a public parameter.
-data "aws_ssm_parameter" "al2023" {
-  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
+# The newest Amazon Linux 2023 image, for the processor of the instance type.
+module "ami" {
+  source  = "libre-devops/ami-calculator/aws"
+  version = "~> 6.0"
+
+  images = {
+    "AmazonLinux2023" = { instance_type = "t4g.nano" }
+  }
 }
 
 # The zones of the region that every account has: Local Zones, which are opted in to, are left out.
@@ -96,7 +101,7 @@ module "ec2_instance" {
 
   instances = {
     "ec2-${var.short}-${var.loc}-${terraform.workspace}-001" = {
-      ami                    = data.aws_ssm_parameter.al2023.insecure_value
+      ami                    = module.ami.ids["AmazonLinux2023"]
       instance_type          = "t4g.nano"
       subnet_id              = module.vpc.subnet_ids["${local.vpc_name}/private-a"]
       vpc_security_group_ids = [module.security_group.ids[local.group_name]]
@@ -122,6 +127,7 @@ module "ec2_instance" {
 
 | Name | Source | Version |
 | ---- | ------ | ------- |
+| <a name="module_ami"></a> [ami](#module\_ami) | libre-devops/ami-calculator/aws | ~> 6.0 |
 | <a name="module_ec2_instance"></a> [ec2\_instance](#module\_ec2\_instance) | ../../ | n/a |
 | <a name="module_security_group"></a> [security\_group](#module\_security\_group) | libre-devops/security-group/aws | ~> 6.0 |
 | <a name="module_vpc"></a> [vpc](#module\_vpc) | libre-devops/vpc/aws | ~> 6.0 |
@@ -131,7 +137,6 @@ module "ec2_instance" {
 | Name | Type |
 | ---- | ---- |
 | [aws_availability_zones.available](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/availability_zones) | data source |
-| [aws_ssm_parameter.al2023](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/ssm_parameter) | data source |
 
 ## Inputs
 

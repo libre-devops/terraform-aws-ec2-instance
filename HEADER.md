@@ -136,6 +136,7 @@ Public IPv4 addresses are charged as well.
 |-------|-----|-------|
 | Virtual machine | EC2 instance | [terraform-azurerm-windows-vm](https://github.com/libre-devops/terraform-azurerm-windows-vm) is the one for Windows. |
 | VM size | Instance type | `instance_type`. |
+| Marketplace image reference (publisher, offer, SKU) | Amazon Machine Image id | `ami`, from [terraform-aws-ami-calculator](https://github.com/libre-devops/terraform-aws-ami-calculator), the twin of the OS SKU calculators. |
 | Managed disk (OS and data) | EBS volume (root and data) | `root_block_device` and `volumes`. |
 | Azure Disk Encryption, encryption at host | EBS encryption with a KMS key | On by default. A key of your own comes from [terraform-aws-kms-key](https://github.com/libre-devops/terraform-aws-kms-key). |
 | Custom data, VM extension (custom script) | User data | `user_data`, on the first boot only. |
@@ -162,7 +163,7 @@ module "ec2_instance" {
 
   instances = {
     (local.instance_name) = {
-      ami                    = data.aws_ssm_parameter.al2023.insecure_value
+      ami                    = module.ami.ids["AmazonLinux2023"]
       instance_type          = "t4g.small"
       subnet_id              = module.vpc.subnet_ids["${local.vpc_name}/private-a"]
       availability_zone      = module.vpc.subnet_availability_zones["${local.vpc_name}/private-a"]
@@ -177,8 +178,9 @@ module "ec2_instance" {
 }
 ```
 
-The image's id comes from [a public parameter](https://docs.aws.amazon.com/linux/al2023/ug/ec2.html) that
-always gives the newest one. To stay on one image, put its id in `ami`.
+The image's id comes from [terraform-aws-ami-calculator](https://github.com/libre-devops/terraform-aws-ami-calculator),
+which finds the newest image of an operating system by its short name. A newer image replaces the instance
+at the next apply. To stay on one image, pin it there with `name`.
 
 ## Examples
 
