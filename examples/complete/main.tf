@@ -32,11 +32,12 @@ data "aws_availability_zones" "available" {
 locals {
   region = lookup(var.regions, var.loc, "eu-west-2")
 
-  instance_name = "ec2-${var.short}-${var.loc}-${terraform.workspace}-complete"
-  role_name     = "role-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
-  operator_role = "role-${var.short}-${var.loc}-${terraform.workspace}-ec2-operator"
-  settings_name = "/${var.short}/${terraform.workspace}/ec2/motd"
-  vpc_name      = "vpc-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
+  instance_name    = "ec2-${var.short}-${var.loc}-${terraform.workspace}-complete"
+  role_name        = "role-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
+  operator_role    = "role-${var.short}-${var.loc}-${terraform.workspace}-ec2-operator"
+  settings_name    = "/${var.short}/${terraform.workspace}/ec2/motd"
+  vpc_name         = "vpc-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
+  route_table_name = "rt-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
 
   # AWS refuses a name that begins sg-, so these begin secgrp-.
   group_name      = "secgrp-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
@@ -80,7 +81,7 @@ module "tags" {
 
 module "vpc" {
   source  = "libre-devops/vpc/aws"
-  version = "~> 6.0"
+  version = "~> 6.2"
 
   region = local.region
   tags   = module.tags.tags
@@ -96,8 +97,24 @@ module "vpc" {
   }
 }
 
-# The way to the package repositories: a gateway endpoint for S3, which has no charge and works through the
-# route table of the subnet. It is a call of its own because the instance's security group needs its prefix
+# The route table of the subnet, which has no route but the one that the gateway endpoint writes.
+module "route_table" {
+  source  = "libre-devops/route-table/aws"
+  version = "~> 6.0"
+
+  region = local.region
+  tags   = module.tags.tags
+
+  route_tables = {
+    (local.route_table_name) = {
+      vpc_id              = module.vpc.ids[local.vpc_name]
+      subnet_associations = module.vpc.subnet_ids
+    }
+  }
+}
+
+# The way to the package repositories: a gateway endpoint for S3, which has no charge and writes its route into
+# the route table of the subnet. It is a call of its own because the instance's security group needs its prefix
 # list, and the interface endpoints below need the other security group.
 module "s3_endpoint" {
   source  = "libre-devops/vpc-endpoint/aws"
@@ -111,7 +128,7 @@ module "s3_endpoint" {
       vpc_id            = module.vpc.ids[local.vpc_name]
       vpc_endpoint_type = "Gateway"
       service           = "s3"
-      route_table_ids   = [module.vpc.route_table_ids["${local.vpc_name}/private"]]
+      route_table_ids   = [module.route_table.ids[local.route_table_name]]
       policy            = local.repositories_policy
     }
   }
