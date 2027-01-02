@@ -1,4 +1,12 @@
+data "aws_caller_identity" "current" {}
+
 data "aws_partition" "current" {}
+
+# The role or user Terraform is running as, without the session's name: who may assume the operator
+# role below.
+data "aws_iam_session_context" "current" {
+  arn = data.aws_caller_identity.current.arn
+}
 
 # The newest Amazon Linux 2023 image, for the processor of the instance type. A newer image replaces
 # the instance at the next apply: give the image a name here to stay on one.
@@ -24,14 +32,29 @@ data "aws_availability_zones" "available" {
 locals {
   region = lookup(var.regions, var.loc, "eu-west-2")
 
-  instance_name = "ec2-${var.short}-${var.loc}-${terraform.workspace}-001"
-  role_name     = "role-${var.short}-${terraform.workspace}-ec2-complete"
-  vpc_name      = "vpc-${var.short}-${var.loc}-${terraform.workspace}-001"
+  instance_name = "ec2-${var.short}-${var.loc}-${terraform.workspace}-complete"
+  role_name     = "role-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
+  operator_role = "role-${var.short}-${var.loc}-${terraform.workspace}-ec2-operator"
+  settings_name = "/${var.short}/${terraform.workspace}/ec2/motd"
+  vpc_name      = "vpc-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
 
-  # AWS refuses a name that begins sg-, so this one begins secgrp-.
-  group_name = "secgrp-${var.short}-${var.loc}-${terraform.workspace}-001"
+  # AWS refuses a name that begins sg-, so these begin secgrp-.
+  group_name      = "secgrp-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
+  endpoints_group = "secgrp-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete-endpoints"
 
-  zone_a = data.aws_availability_zones.available.names[0]
+  # The package repositories of Amazon Linux 2023 are a bucket in each Region. dnf does not sign its
+  # requests, so the principal is everybody, who can read that bucket and no other.
+  # https://repost.aws/knowledge-center/ec2-al1-al2-update-yum-without-internet
+  repositories_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "ReadPackages"
+      Effect    = "Allow"
+      Principal = "*"
+      Action    = ["s3:GetObject"]
+      Resource  = ["arn:${data.aws_partition.current.partition}:s3:::al2023-repos-${local.region}-de612dc2/*"]
+    }]
+  })
 }
 
 module "tags" {
@@ -51,7 +74,9 @@ module "tags" {
   }
 }
 
-# The public subnet is there for the NAT gateway, which is the private subnet's way out.
+# --- The network: one private subnet with no way to the internet ----------------------------------------
+
+# The S3 endpoint is the way to the package repositories.
 module "vpc" {
   source  = "libre-devops/vpc/aws"
   version = "~> 6.0"
@@ -64,21 +89,16 @@ module "vpc" {
       cidr_block = var.cidr_block
 
       subnets = {
-        "public-a"  = { cidr_block = cidrsubnet(var.cidr_block, 8, 0), availability_zone = local.zone_a, route_table = "public" }
-        "private-a" = { cidr_block = cidrsubnet(var.cidr_block, 8, 10), availability_zone = local.zone_a, route_table = "private" }
+        "private-a" = { cidr_block = cidrsubnet(var.cidr_block, 8, 0), availability_zone = data.aws_availability_zones.available.names[0] }
       }
 
-      route_tables = {
-        public  = { internet_gateway = true }
-        private = { nat_gateway = "egress" }
-      }
-
-      nat_gateways = { egress = { subnet = "public-a" } }
+      gateway_endpoints = { s3 = { policy = local.repositories_policy } }
     }
   }
 }
 
-# HTTPS out is all that Session Manager and the package repositories need. Nothing comes in.
+# Nothing comes in to the instance. It reaches the VPC endpoints and the addresses of S3, over HTTPS, and
+# nothing else.
 module "security_group" {
   source  = "libre-devops/security-group/aws"
   version = "~> 6.0"
@@ -89,32 +109,59 @@ module "security_group" {
   security_groups = {
     (local.group_name) = {
       vpc_id      = module.vpc.ids[local.vpc_name]
-      description = "HTTPS out and nothing in"
+      description = "Instance"
 
       egress = {
-        https = { cidr_ipv4 = "0.0.0.0/0", port = 443, description = "HTTPS to AWS and the package repositories" }
+        endpoints = { security_group = local.endpoints_group, port = 443, description = "HTTPS to the VPC endpoints" }
+        packages  = { prefix_list_id = module.vpc.gateway_endpoint_prefix_list_ids["${local.vpc_name}/s3"], port = 443, description = "HTTPS to the package repositories in S3" }
+      }
+    }
+
+    (local.endpoints_group) = {
+      vpc_id      = module.vpc.ids[local.vpc_name]
+      description = "VPC endpoints"
+
+      ingress = {
+        instance = { security_group = local.group_name, port = 443, description = "HTTPS from the instance" }
       }
     }
   }
 }
 
-module "iam_role" {
-  source  = "libre-devops/iam-role/aws"
+# What Session Manager needs: its API, and the channel that a session runs through.
+module "vpc_endpoint" {
+  source  = "libre-devops/vpc-endpoint/aws"
   version = "~> 6.0"
 
-  tags = module.tags.tags
+  region = local.region
+  tags   = module.tags.tags
 
-  roles = {
-    (local.role_name) = {
-      description         = "Lets Systems Manager manage ${local.instance_name}."
-      trust               = { services = ["ec2.amazonaws.com"] }
-      managed_policy_arns = ["arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"]
-      instance_profile    = true
+  vpc_endpoints = {
+    for service in ["ssm", "ssmmessages"] : "vpce-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete-${service}" => {
+      vpc_id             = module.vpc.ids[local.vpc_name]
+      service            = service
+      subnet_ids         = [module.vpc.subnet_ids["${local.vpc_name}/private-a"]]
+      security_group_ids = [module.security_group.ids[local.endpoints_group]]
     }
   }
 }
 
-# Complete call: an instance that Session Manager can reach, with a data volume mounted on /data.
+# --- The instance -------------------------------------------------------------------------------------
+
+# A setting that the instance reads.
+module "ssm_parameter" {
+  source  = "libre-devops/ssm-parameter/aws"
+  version = "~> 6.0"
+
+  region = local.region
+  tags   = module.tags.tags
+
+  parameters = {
+    (local.settings_name) = { type = "String", insecure_value = "Built with terraform-aws-ec2-instance" }
+  }
+}
+
+# Complete call: an instance with a data volume mounted on /data, and a role that reads one parameter.
 module "ec2_instance" {
   source = "../../"
 
@@ -128,7 +175,13 @@ module "ec2_instance" {
       subnet_id              = module.vpc.subnet_ids["${local.vpc_name}/private-a"]
       availability_zone      = module.vpc.subnet_availability_zones["${local.vpc_name}/private-a"]
       vpc_security_group_ids = [module.security_group.ids[local.group_name]]
-      iam_instance_profile   = module.iam_role.instance_profile_names[local.role_name]
+
+      # The policy for Session Manager is there already. A policy for the workload is one line.
+      role = {
+        name        = local.role_name
+        description = "Role of ${local.instance_name}."
+        policies    = { read-settings = module.ssm_parameter.read_policy_json }
+      }
 
       volumes = {
         data = { device_name = "/dev/sdf", size = 10 }
@@ -156,6 +209,26 @@ module "ec2_instance" {
     }
   }
 
-  # The way out and the role's policy have to be there when the instance first starts.
-  depends_on = [module.vpc, module.security_group, module.iam_role]
+  # With the way to the endpoints there first, the instance is ready for a session within a minute or two.
+  depends_on = [module.security_group, module.vpc_endpoint]
+}
+
+# --- Who may open a session -----------------------------------------------------------------------------
+
+# A person who works on this instance: a role that holds the module's policy for sessions and nothing
+# else. Whoever runs this apply may assume it. The self-test does, to show that the policy is enough and
+# lets through nothing else.
+module "operator_role" {
+  source  = "libre-devops/iam-role/aws"
+  version = "~> 6.0"
+
+  tags = module.tags.tags
+
+  roles = {
+    (local.operator_role) = {
+      description     = "Opens a shell on ${local.instance_name}, and nothing else."
+      trust           = { aws_principals = [data.aws_iam_session_context.current.issuer_arn] }
+      inline_policies = { connect = { json = module.ec2_instance.connect_policy_json } }
+    }
+  }
 }

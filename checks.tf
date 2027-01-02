@@ -46,7 +46,7 @@ check "no_ssh_keys" {
 # The profile's role is what lets Systems Manager manage the instance.
 check "instances_have_profiles" {
   assert {
-    condition     = alltrue([for i in values(var.instances) : i.iam_instance_profile != null])
-    error_message = "An instance has no iam_instance_profile, so Systems Manager cannot manage it and there is no Session Manager, unless Default Host Management Configuration is on for the account."
+    condition     = alltrue([for i in values(var.instances) : i.role.create || i.iam_instance_profile != null])
+    error_message = "An instance has role = { create = false } and no iam_instance_profile, so Systems Manager cannot manage it and there is no Session Manager, unless Default Host Management Configuration is on for the account."
   }
 }

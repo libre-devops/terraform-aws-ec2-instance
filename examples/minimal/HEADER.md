@@ -14,19 +14,27 @@
 
 # Minimal example
 
-**Billed while it exists:** the instance is charged
-[by the second](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-lifecycle.html), with a
-minimum of a minute, and [its root volume](https://aws.amazon.com/ebs/pricing/) as well. Nothing else in it is.
+The smallest call for an instance that brings its own instance profile: one `t4g.nano` with Amazon Linux 2023.
+`role = { create = false }` says that the module makes no role. The environment comes from the Terraform
+workspace (`terraform.workspace`), not a variable. Run it with `just e2e minimal`, which applies the stack
+then always destroys it.
 
-The smallest useful call to this module: one `t4g.nano` with Amazon Linux 2023, in a private subnet with no
-way in or out. The VPC and the security group are there to put it in. The environment comes from the Terraform
-workspace (`terraform.workspace`), not a variable. Run it with `just e2e minimal`, which applies the stack then
-always destroys it.
+The role has the output `session_manager_policy_json`, which is what Session Manager needs. The VPC has no way
+in or out and the security group has no rules, so nobody can open a session yet: the
+[easy example](../easy) has the two VPC endpoints for that, and the rule that reaches them.
+
+**What it costs**, while it exists, in London (`eu-west-2`) in January 2027:
+
+| Item | US dollars an hour |
+|------|--------------------|
+| [One `t4g.nano`](https://aws.amazon.com/ec2/pricing/on-demand/) | 0.0047 |
+| [A `gp3` root volume](https://aws.amazon.com/ebs/pricing/), at 0.0928 a GiB each month, for 8 GiB | 0.0010 |
+| **Together** | **0.0057** |
 
 The image is the one [the public parameter](https://docs.aws.amazon.com/linux/al2023/ug/ec2.html) names today. A
-newer image replaces the instance at the next apply: put an image id in `ami` to stay on one.
+newer image replaces the instance at the next apply: give `images` in the `ami` module a name to stay
+on one.
 
-The plan warns that the instance has no instance profile, so there is no Session Manager, which the
-[complete example](../complete) has, and that the VPC has no flow log, which a test VPC can do without.
+The plan warns that the VPC has no flow log, which a test VPC can do without.
 
 [![Terraform Registry](https://img.shields.io/badge/registry-libre--devops-7B42BC?logo=terraform&logoColor=white)](https://registry.terraform.io/namespaces/libre-devops)

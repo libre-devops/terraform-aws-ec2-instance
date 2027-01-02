@@ -1,5 +1,6 @@
-# Plan-time tests for the module. The aws provider is mocked, so no credentials and no cloud calls
-# are needed:
+# Plan-time tests for the module, on instances that bring their own instance profile.
+# What the module makes for an instance is in made_for_an_instance.tftest.hcl. The aws provider is
+# mocked, so no credentials and no cloud calls are needed:
 #   terraform init -backend=false && terraform test
 
 mock_provider "aws" {
@@ -40,11 +41,13 @@ variables {
       subnet_id              = "subnet-0123456789abcdef0"
       vpc_security_group_ids = ["sg-0123456789abcdef0"]
       iam_instance_profile   = "role-ldo-tst-web"
+      role                   = { create = false }
     }
   }
 }
 
-# Required inputs only.
+# Required inputs only. A check that warned would fail the run, so this is also the test that there is no
+# SSH key, which the mocked provider does not show.
 run "secure_by_default" {
   command = plan
 
@@ -58,8 +61,6 @@ run "secure_by_default" {
       }
     }
   }
-
-  expect_failures = [check.instances_have_profiles]
 
   assert {
     condition     = aws_instance.this["ec2-ldo-euw2-tst-001"].metadata_options[0].http_tokens == "required" && aws_instance.this["ec2-ldo-euw2-tst-001"].metadata_options[0].http_endpoint == "enabled" && aws_instance.this["ec2-ldo-euw2-tst-001"].metadata_options[0].http_put_response_hop_limit == 1 && aws_instance.this["ec2-ldo-euw2-tst-001"].metadata_options[0].instance_metadata_tags == "disabled" && aws_instance.this["ec2-ldo-euw2-tst-001"].metadata_options[0].http_protocol_ipv6 == "disabled"
@@ -99,6 +100,7 @@ run "tags" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         tags                   = { Role = "web" }
         root_block_device      = { tags = { Disk = "root" } }
@@ -142,6 +144,7 @@ run "data_volumes" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes = {
           data = { device_name = "/dev/sdf", size = 20 }
@@ -189,6 +192,7 @@ run "volumes_of_two_instances" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 20 } }
       }
@@ -198,6 +202,7 @@ run "volumes_of_two_instances" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2b"
         volumes                = { data = { device_name = "/dev/sdf", size = 30 } }
       }
@@ -226,6 +231,7 @@ run "volume_settings" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes = {
           data = {
@@ -281,6 +287,7 @@ run "root_volume_settings" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         root_block_device      = { volume_size = 100, volume_type = "io2", iops = 5000, kms_key_id = "arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab", delete_on_termination = false }
       }
     }
@@ -303,6 +310,7 @@ run "root_volume_throughput" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         root_block_device      = { throughput = 250 }
       }
     }
@@ -325,6 +333,7 @@ run "ebs_and_ephemeral_block_devices" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         ebs_block_devices = [
           { device_name = "/dev/sdf", volume_size = 20, throughput = 250, iops = 3000 },
           { device_name = "/dev/sdg", snapshot_id = "snap-0123456789abcdef0", kms_key_id = "arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab", volume_type = "gp2", delete_on_termination = false, tags = { Disk = "old" } },
@@ -361,6 +370,7 @@ run "network_settings" {
         subnet_id                    = "subnet-0123456789abcdef0"
         vpc_security_group_ids       = ["sg-0123456789abcdef0"]
         iam_instance_profile         = "role-ldo-tst-web"
+        role                         = { create = false }
         source_dest_check            = false
         private_ip                   = "10.0.0.10"
         secondary_private_ips        = ["10.0.0.11"]
@@ -399,6 +409,7 @@ run "ipv6_addresses" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         ipv6_addresses         = ["2001:db8::10"]
       }
     }
@@ -419,6 +430,7 @@ run "network_interface_made_elsewhere" {
         ami                       = "ami-0123456789abcdef0"
         instance_type             = "t4g.nano"
         iam_instance_profile      = "role-ldo-tst-web"
+        role                      = { create = false }
         primary_network_interface = { network_interface_id = "eni-0123456789abcdef0" }
       }
     }
@@ -441,6 +453,7 @@ run "metadata_settings" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         metadata_options       = { http_put_response_hop_limit = 2, http_protocol_ipv6 = "enabled", instance_metadata_tags = "enabled" }
       }
     }
@@ -463,6 +476,7 @@ run "metadata_service_off" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         metadata_options       = { http_endpoint = "disabled", http_tokens = "optional" }
       }
     }
@@ -485,6 +499,7 @@ run "user_data" {
         subnet_id                   = "subnet-0123456789abcdef0"
         vpc_security_group_ids      = ["sg-0123456789abcdef0"]
         iam_instance_profile        = "role-ldo-tst-web"
+        role                        = { create = false }
         user_data                   = "#!/bin/bash"
         user_data_replace_on_change = true
       }
@@ -508,6 +523,7 @@ run "user_data_base64" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         user_data_base64       = "IyEvYmluL2Jhc2g="
       }
     }
@@ -530,6 +546,7 @@ run "instance_settings" {
         subnet_id                            = "subnet-0123456789abcdef0"
         vpc_security_group_ids               = ["sg-0123456789abcdef0"]
         iam_instance_profile                 = "role-ldo-tst-web"
+        role                                 = { create = false }
         disable_api_stop                     = true
         disable_api_termination              = true
         force_destroy                        = true
@@ -579,6 +596,7 @@ run "placement" {
         subnet_id                  = "subnet-0123456789abcdef0"
         vpc_security_group_ids     = ["sg-0123456789abcdef0"]
         iam_instance_profile       = "role-ldo-tst-web"
+        role                       = { create = false }
         availability_zone          = "eu-west-2a"
         tenancy                    = "host"
         host_id                    = "h-0123456789abcdef0"
@@ -605,6 +623,7 @@ run "placement_group_by_id" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         placement_group_id     = "pg-0123456789abcdef0"
       }
     }
@@ -627,6 +646,7 @@ run "host_resource_group" {
         subnet_id               = "subnet-0123456789abcdef0"
         vpc_security_group_ids  = ["sg-0123456789abcdef0"]
         iam_instance_profile    = "role-ldo-tst-web"
+        role                    = { create = false }
         tenancy                 = "host"
         host_resource_group_arn = "arn:aws:resource-groups:eu-west-2:111122223333:group/hosts"
       }
@@ -650,6 +670,7 @@ run "capacity_reservation" {
         subnet_id                          = "subnet-0123456789abcdef0"
         vpc_security_group_ids             = ["sg-0123456789abcdef0"]
         iam_instance_profile               = "role-ldo-tst-web"
+        role                               = { create = false }
         capacity_reservation_specification = { capacity_reservation_target = { capacity_reservation_id = "cr-0123456789abcdef0" } }
       }
     }
@@ -672,6 +693,7 @@ run "capacity_reservation_preference" {
         subnet_id                          = "subnet-0123456789abcdef0"
         vpc_security_group_ids             = ["sg-0123456789abcdef0"]
         iam_instance_profile               = "role-ldo-tst-web"
+        role                               = { create = false }
         capacity_reservation_specification = { capacity_reservation_preference = "none" }
       }
     }
@@ -694,6 +716,7 @@ run "launch_template" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         launch_template        = { id = "lt-0123456789abcdef0", version = "3" }
       }
     }
@@ -716,6 +739,7 @@ run "spot_instance" {
         subnet_id               = "subnet-0123456789abcdef0"
         vpc_security_group_ids  = ["sg-0123456789abcdef0"]
         iam_instance_profile    = "role-ldo-tst-web"
+        role                    = { create = false }
         availability_zone       = "eu-west-2a"
         instance_market_options = { spot_options = { max_price = "0.01" } }
         volumes                 = { data = { device_name = "/dev/sdf", size = 10, stop_instance_before_detaching = false } }
@@ -740,6 +764,7 @@ run "persistent_spot_instance" {
         subnet_id                            = "subnet-0123456789abcdef0"
         vpc_security_group_ids               = ["sg-0123456789abcdef0"]
         iam_instance_profile                 = "role-ldo-tst-web"
+        role                                 = { create = false }
         instance_market_options              = { spot_options = { spot_instance_type = "persistent", instance_interruption_behavior = "stop", valid_until = "2030-01-01T00:00:00Z" } }
         instance_initiated_shutdown_behavior = "terminate"
       }
@@ -766,6 +791,7 @@ run "outputs" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         private_ip             = "10.0.0.10"
         volumes                = { data = { device_name = "/dev/sdf", size = 10 } }
@@ -813,6 +839,7 @@ run "a_replaced_instance_keeps_its_data_volume" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         private_ip             = "10.0.0.10"
         volumes                = { data = { device_name = "/dev/sdf", size = 10 } }
@@ -847,6 +874,7 @@ run "warns_when_imdsv1_is_allowed" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         metadata_options       = { http_tokens = "optional" }
       }
     }
@@ -866,6 +894,7 @@ run "warns_when_the_root_volume_is_not_encrypted" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         root_block_device      = { encrypted = false }
       }
     }
@@ -885,6 +914,7 @@ run "warns_when_a_data_volume_is_not_encrypted" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 10, encrypted = false } }
       }
@@ -905,6 +935,7 @@ run "warns_when_a_block_device_is_not_encrypted" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         ebs_block_devices      = [{ device_name = "/dev/sdf", volume_size = 10, encrypted = false }]
       }
     }
@@ -924,6 +955,7 @@ run "warns_about_a_public_address" {
         subnet_id                   = "subnet-0123456789abcdef0"
         vpc_security_group_ids      = ["sg-0123456789abcdef0"]
         iam_instance_profile        = "role-ldo-tst-web"
+        role                        = { create = false }
         associate_public_ip_address = true
       }
     }
@@ -948,6 +980,7 @@ run "warns_about_an_ssh_key" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         key_name               = "kp-ldo-tst"
       }
     }
@@ -971,6 +1004,7 @@ run "warns_without_an_instance_profile" {
         instance_type          = "t4g.nano"
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
+        role                   = { create = false }
       }
     }
   }
@@ -989,6 +1023,7 @@ run "refuses_a_name_with_a_slash" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
       }
     }
   }
@@ -1007,6 +1042,7 @@ run "refuses_an_empty_name" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
       }
     }
   }
@@ -1025,6 +1061,7 @@ run "refuses_a_long_name" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
       }
     }
   }
@@ -1043,6 +1080,7 @@ run "refuses_an_ami_that_is_not_an_id" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
       }
     }
   }
@@ -1061,6 +1099,7 @@ run "refuses_an_instance_type_without_a_size" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
       }
     }
   }
@@ -1079,6 +1118,7 @@ run "refuses_a_subnet_that_is_not_an_id" {
         subnet_id              = "private-a"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
       }
     }
   }
@@ -1097,6 +1137,7 @@ run "refuses_a_security_group_that_is_not_an_id" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["web"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
       }
     }
   }
@@ -1114,6 +1155,7 @@ run "refuses_no_subnet" {
         instance_type          = "t4g.nano"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
       }
     }
   }
@@ -1131,6 +1173,7 @@ run "refuses_no_security_group" {
         instance_type        = "t4g.nano"
         subnet_id            = "subnet-0123456789abcdef0"
         iam_instance_profile = "role-ldo-tst-web"
+        role                 = { create = false }
       }
     }
   }
@@ -1148,6 +1191,7 @@ run "refuses_a_subnet_beside_a_network_interface" {
         instance_type             = "t4g.nano"
         subnet_id                 = "subnet-0123456789abcdef0"
         iam_instance_profile      = "role-ldo-tst-web"
+        role                      = { create = false }
         primary_network_interface = { network_interface_id = "eni-0123456789abcdef0" }
       }
     }
@@ -1166,6 +1210,7 @@ run "refuses_security_groups_beside_a_network_interface" {
         instance_type             = "t4g.nano"
         vpc_security_group_ids    = ["sg-0123456789abcdef0"]
         iam_instance_profile      = "role-ldo-tst-web"
+        role                      = { create = false }
         primary_network_interface = { network_interface_id = "eni-0123456789abcdef0" }
       }
     }
@@ -1185,6 +1230,7 @@ run "refuses_an_instance_profile_arn" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "arn:aws:iam::111122223333:instance-profile/role-ldo-tst-web"
+        role                   = { create = false }
       }
     }
   }
@@ -1203,6 +1249,7 @@ run "refuses_an_unknown_http_endpoint" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         metadata_options       = { http_endpoint = "on" }
       }
     }
@@ -1222,6 +1269,7 @@ run "refuses_an_unknown_http_tokens" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         metadata_options       = { http_tokens = "always" }
       }
     }
@@ -1241,6 +1289,7 @@ run "refuses_an_unknown_instance_metadata_tags" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         metadata_options       = { instance_metadata_tags = "on" }
       }
     }
@@ -1260,6 +1309,7 @@ run "refuses_a_hop_limit_of_0" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         metadata_options       = { http_put_response_hop_limit = 0 }
       }
     }
@@ -1279,6 +1329,7 @@ run "refuses_a_hop_limit_over_64" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         metadata_options       = { http_put_response_hop_limit = 65 }
       }
     }
@@ -1298,6 +1349,7 @@ run "refuses_user_data_twice" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         user_data              = "#!/bin/bash"
         user_data_base64       = "IyEvYmluL2Jhc2g="
       }
@@ -1318,6 +1370,7 @@ run "refuses_an_unknown_tenancy" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         tenancy                = "shared"
       }
     }
@@ -1337,6 +1390,7 @@ run "refuses_an_unknown_shutdown_behavior" {
         subnet_id                            = "subnet-0123456789abcdef0"
         vpc_security_group_ids               = ["sg-0123456789abcdef0"]
         iam_instance_profile                 = "role-ldo-tst-web"
+        role                                 = { create = false }
         instance_initiated_shutdown_behavior = "hibernate"
       }
     }
@@ -1356,6 +1410,7 @@ run "refuses_a_placement_group_by_name_and_id" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         placement_group        = "pg-ldo-tst"
         placement_group_id     = "pg-0123456789abcdef0"
       }
@@ -1376,6 +1431,7 @@ run "refuses_a_launch_template_by_id_and_name" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         launch_template        = { id = "lt-0123456789abcdef0", name = "lt-ldo-tst" }
       }
     }
@@ -1395,6 +1451,7 @@ run "refuses_hibernation_without_encryption" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         hibernation            = true
         root_block_device      = { encrypted = false }
       }
@@ -1415,6 +1472,7 @@ run "refuses_a_root_volume_that_cannot_boot" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         root_block_device      = { volume_type = "st1", volume_size = 125 }
       }
     }
@@ -1434,6 +1492,7 @@ run "refuses_an_unknown_volume_type" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 10, type = "ssd" } }
       }
@@ -1454,6 +1513,7 @@ run "refuses_a_size_too_small_for_its_type" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 100, type = "st1" } }
       }
@@ -1474,6 +1534,7 @@ run "refuses_a_size_too_large_for_its_type" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         root_block_device      = { volume_type = "gp2", volume_size = 16385 }
       }
     }
@@ -1493,6 +1554,7 @@ run "refuses_iops_on_gp2" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         root_block_device      = { volume_type = "gp2", iops = 3000 }
       }
     }
@@ -1512,6 +1574,7 @@ run "refuses_io2_without_iops" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 10, type = "io2" } }
       }
@@ -1532,6 +1595,7 @@ run "refuses_too_few_iops" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 10, iops = 2999 } }
       }
@@ -1552,6 +1616,7 @@ run "refuses_throughput_on_io2" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 10, type = "io2", iops = 1000, throughput = 500 } }
       }
@@ -1572,6 +1637,7 @@ run "refuses_too_much_throughput" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         root_block_device      = { throughput = 2001 }
       }
     }
@@ -1591,6 +1657,7 @@ run "refuses_a_kms_key_alias" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         root_block_device      = { kms_key_id = "alias/ldo" }
       }
     }
@@ -1610,6 +1677,7 @@ run "refuses_a_kms_key_without_encryption" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         root_block_device      = { encrypted = false, kms_key_id = "arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab" }
       }
     }
@@ -1629,6 +1697,7 @@ run "refuses_a_volume_name_with_a_slash" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { "data/one" = { device_name = "/dev/sdf", size = 10 } }
       }
@@ -1649,6 +1718,7 @@ run "refuses_a_long_volume_name" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 10 } }
       }
@@ -1669,6 +1739,7 @@ run "refuses_a_volume_without_a_device_name" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "", size = 10 } }
       }
@@ -1689,6 +1760,7 @@ run "refuses_the_root_device_name" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/xvda", size = 10 } }
       }
@@ -1709,6 +1781,7 @@ run "refuses_two_volumes_on_one_device" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes = {
           data = { device_name = "/dev/sdf", size = 10 }
@@ -1732,6 +1805,7 @@ run "refuses_volumes_beside_ebs_block_devices" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 10 } }
         ebs_block_devices      = [{ device_name = "/dev/sdg", volume_size = 10 }]
@@ -1753,6 +1827,7 @@ run "refuses_volumes_without_a_zone" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         volumes                = { data = { device_name = "/dev/sdf", size = 10 } }
       }
     }
@@ -1772,6 +1847,7 @@ run "refuses_a_zone_id" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "euw2-az1"
       }
     }
@@ -1791,6 +1867,7 @@ run "refuses_a_volume_without_a_size" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf" } }
       }
@@ -1811,6 +1888,7 @@ run "refuses_an_initialization_rate_without_a_snapshot" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 10, volume_initialization_rate = 200 } }
       }
@@ -1831,6 +1909,7 @@ run "refuses_multi_attach_on_gp3" {
         subnet_id              = "subnet-0123456789abcdef0"
         vpc_security_group_ids = ["sg-0123456789abcdef0"]
         iam_instance_profile   = "role-ldo-tst-web"
+        role                   = { create = false }
         availability_zone      = "eu-west-2a"
         volumes                = { data = { device_name = "/dev/sdf", size = 10, multi_attach_enabled = true } }
       }
@@ -1851,6 +1930,7 @@ run "refuses_termination_protection_on_a_spot_instance" {
         subnet_id               = "subnet-0123456789abcdef0"
         vpc_security_group_ids  = ["sg-0123456789abcdef0"]
         iam_instance_profile    = "role-ldo-tst-web"
+        role                    = { create = false }
         disable_api_termination = true
         instance_market_options = {}
       }
@@ -1871,6 +1951,7 @@ run "refuses_a_persistent_spot_request_that_terminates" {
         subnet_id               = "subnet-0123456789abcdef0"
         vpc_security_group_ids  = ["sg-0123456789abcdef0"]
         iam_instance_profile    = "role-ldo-tst-web"
+        role                    = { create = false }
         instance_market_options = { spot_options = { spot_instance_type = "persistent" } }
       }
     }
@@ -1890,6 +1971,7 @@ run "refuses_an_end_to_a_one_time_spot_request" {
         subnet_id               = "subnet-0123456789abcdef0"
         vpc_security_group_ids  = ["sg-0123456789abcdef0"]
         iam_instance_profile    = "role-ldo-tst-web"
+        role                    = { create = false }
         instance_market_options = { spot_options = { valid_until = "2030-01-01T00:00:00Z" } }
       }
     }
@@ -1909,6 +1991,7 @@ run "refuses_a_stop_of_a_one_time_spot_instance" {
         subnet_id               = "subnet-0123456789abcdef0"
         vpc_security_group_ids  = ["sg-0123456789abcdef0"]
         iam_instance_profile    = "role-ldo-tst-web"
+        role                    = { create = false }
         availability_zone       = "eu-west-2a"
         instance_market_options = {}
         volumes                 = { data = { device_name = "/dev/sdf", size = 10 } }

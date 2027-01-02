@@ -2,7 +2,8 @@ variable "instances" {
   description = <<-EOT
     EC2 instances to create, keyed by name. The name is the Name tag of the instance, 1 to 255
     characters. ami, instance_type, subnet_id and vpc_security_group_ids are what an instance needs:
-    there is no default image and no default size.
+    there is no default image and no default size. Its role and its instance profile are made here, and
+    Session Manager reaches it through no open port.
 
     Secure defaults, each of which can be changed for an instance:
     - IMDSv2 only: metadata_options has http_tokens = required, a http_put_response_hop_limit of 1,
@@ -14,14 +15,29 @@ variable "instances" {
     - no public address: associate_public_ip_address = false, whatever the subnet says. Set it to
       true as well for an instance that gets an Elastic IP: that is a public address, and the
       provider would replace the instance to be rid of it.
-    - no SSH key: key_name is unset. Session Manager needs none, only an iam_instance_profile (the
-      profile's name, not its ARN) whose role has AmazonSSMManagedInstanceCore.
+    - no SSH key: key_name is unset. Session Manager needs none.
+    - a role of its own: role.create = true makes a role that EC2 can assume and the instance profile
+      that holds it, with what Session Manager needs (role.session_manager = true) and nothing else.
 
     AWS's own defaults, written out: monitoring, disable_api_stop, disable_api_termination,
     hibernation, force_destroy, get_password_data and user_data_replace_on_change are false,
     source_dest_check is true and instance_initiated_shutdown_behavior is stop (left to AWS for a
     Spot Instance). force_destroy = true, once applied, lets Terraform destroy an instance
     that has either protection on.
+
+    ROLE: the role trusts ec2.amazonaws.com. Add to it with:
+    - policies, a map of name to a policy document as JSON, each an inline policy of the role. This is
+      where a ready policy from another module goes.
+    - policy_statements, keyed by Sid, each with actions or not_actions, resources or not_resources,
+      effect (Allow unless set) and conditions.
+    - policy_arns, a list of managed policies. Add new ones at the end: they are kept by their place.
+    name is the name of the role and of its instance profile, and is the instance's unless set. IAM
+    takes 1 to 64 letters, digits and the characters + = , . @ _ and - there, and has one set of names
+    for the whole account, whatever the Region. To change path, change name with it: the new role is
+    made before the old one is deleted. session_manager = false leaves out the policy for Session
+    Manager, for an account where Default Host Management Configuration does that part.
+    Set create = false to bring an instance profile of your own in iam_instance_profile, by its name and
+    not its ARN. The output session_manager_policy_json has what its role needs for Session Manager.
 
     REPLACED OR STOPPED: a change of ami, subnet_id, key_name or a root or ebs_block_devices setting
     that AWS cannot change in place makes a new instance. A change of instance_type or user_data
@@ -54,7 +70,7 @@ variable "instances" {
     instance_market_options, whose market_type is spot unless you say otherwise.
 
     launch_template takes what this module does not set from a template (id or name, and version).
-    What the module sets, its defaults included, wins over the template.
+    What the module sets, its defaults included, wins over the template, and so does the role it makes.
 
     tags are added to the module's tags, on the instance and on its volumes. timeouts and
     attachment_timeouts set the timeouts; each key left unset uses the provider's default.
@@ -90,8 +106,34 @@ variable "instances" {
     }))
 
     iam_instance_profile = optional(string)
-    key_name             = optional(string)
-    get_password_data    = optional(bool, false)
+    role = optional(object({
+      create                = optional(bool, true)
+      session_manager       = optional(bool, true)
+      name                  = optional(string)
+      path                  = optional(string, "/")
+      description           = optional(string)
+      permissions_boundary  = optional(string)
+      max_session_duration  = optional(number, 3600)
+      force_detach_policies = optional(bool, true)
+      policy_arns           = optional(list(string), [])
+      policies              = optional(map(string), {})
+      policy_statements = optional(map(object({
+        effect        = optional(string, "Allow")
+        actions       = optional(list(string))
+        not_actions   = optional(list(string))
+        resources     = optional(list(string))
+        not_resources = optional(list(string))
+        conditions = optional(list(object({
+          test     = string
+          variable = string
+          values   = list(string)
+        })), [])
+      })), {})
+      tags = optional(map(string), {})
+    }), {})
+
+    key_name          = optional(string)
+    get_password_data = optional(bool, false)
     metadata_options = optional(object({
       http_endpoint               = optional(string, "enabled")
       http_protocol_ipv6          = optional(string, "disabled")
@@ -276,6 +318,91 @@ variable "instances" {
   validation {
     condition     = alltrue([for i in values(var.instances) : i.iam_instance_profile == null ? true : can(regex("^[a-zA-Z0-9+=,.@_-]{1,128}$", i.iam_instance_profile))])
     error_message = "iam_instance_profile must be the name of an instance profile, not its ARN."
+  }
+
+  validation {
+    condition     = alltrue([for i in values(var.instances) : !(i.role.create && can(length(["${i.iam_instance_profile}/"])))])
+    error_message = "Instance ${join(", ", [for name, i in var.instances : name if i.role.create && can(length(["${i.iam_instance_profile}/"]))])} has iam_instance_profile and the module also makes its role. Add role = { create = false } to keep your own instance profile, or take iam_instance_profile out."
+  }
+
+  validation {
+    condition     = alltrue([for i in values(var.instances) : i.role.create || length(i.role.policy_arns) + length(i.role.policies) + length(i.role.policy_statements) == 0])
+    error_message = "policy_arns, policies and policy_statements are for the role that the module makes. With role.create = false, put them on your own role."
+  }
+
+  validation {
+    condition     = alltrue([for name, i in var.instances : !i.role.create ? true : can(regex("^[\\w+=,.@-]{1,64}$", i.role.name != null ? i.role.name : name))])
+    error_message = "The name of a role and its instance profile, which is the instance's unless role.name is set, must be 1 to 64 letters, digits and the characters + = , . @ _ and -."
+  }
+
+  # IAM takes Worker and worker for the same name.
+  validation {
+    condition     = length(distinct([for name, i in var.instances : lower(i.role.name != null ? i.role.name : name) if i.role.create])) == length([for i in values(var.instances) : i if i.role.create])
+    error_message = "Two instances would make a role of the same name. IAM does not tell capitals from small letters, so give one of them another role.name."
+  }
+
+  validation {
+    condition     = alltrue([for i in values(var.instances) : can(regex("^/([!-~]+/)?$", i.role.path)) && length(i.role.path) <= 512])
+    error_message = "role.path must begin and end with a forward slash, have no spaces, and be 512 characters or fewer: /, or /service/app/."
+  }
+
+  validation {
+    condition     = alltrue([for name, i in var.instances : !i.role.create ? true : can(regex("^[\\t\\n\\r\\x{20}-\\x{7E}\\x{A1}-\\x{FF}]{0,1000}$", i.role.description != null ? i.role.description : "Role of the EC2 instance ${name}."))])
+    error_message = "The description of a role, which has the instance's name in it unless role.description is set, must be at most 1000 Latin letters, digits, spaces and punctuation marks."
+  }
+
+  validation {
+    condition     = alltrue([for i in values(var.instances) : i.role.max_session_duration >= 3600 && i.role.max_session_duration <= 43200 && floor(i.role.max_session_duration) == i.role.max_session_duration])
+    error_message = "role.max_session_duration must be a whole number of seconds from 3600 (1 hour) to 43200 (12 hours)."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for i in values(var.instances) : [for arn in concat(i.role.policy_arns, i.role.permissions_boundary == null ? [] : [i.role.permissions_boundary]) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]]))
+    error_message = "role.policy_arns and role.permissions_boundary take the ARNs of managed policies: arn:aws:iam::aws:policy/<name>, or arn:aws:iam::<account id>:policy/<name>."
+  }
+
+  validation {
+    condition     = alltrue([for i in values(var.instances) : length(distinct(i.role.policy_arns)) == length(i.role.policy_arns)])
+    error_message = "role.policy_arns has the same ARN twice for one instance."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for i in values(var.instances) : [for name in keys(i.role.policies) : can(regex("^[\\w+=,.@-]{1,128}$", name)) && !contains(["policy-statements", "session-manager"], name)]]))
+    error_message = "Each key of role.policies is the name of an inline policy: 1 to 128 letters, digits and the characters + = , . @ _ and -. policy-statements and session-manager are the names of the module's own."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for i in values(var.instances) : [for json in values(i.role.policies) : can(jsondecode(json).Statement)]]))
+    error_message = "Each of role.policies must be a JSON policy document with a Statement: an output of another module, jsonencode, or the json of an aws_iam_policy_document."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for i in values(var.instances) : [for sid, s in i.role.policy_statements : can(regex("^[0-9A-Za-z]+$", sid)) && contains(["Allow", "Deny"], s.effect)]]))
+    error_message = "Each of role.policy_statements is keyed by its Sid, letters and digits only, and its effect is Allow or Deny."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for i in values(var.instances) : [
+        for s in values(i.role.policy_statements) : [
+          (length(coalesce(s.actions, [])) > 0) != (length(coalesce(s.not_actions, [])) > 0),
+          (length(coalesce(s.resources, [])) > 0) != (length(coalesce(s.not_resources, [])) > 0),
+        ]
+      ]
+    ]))
+    error_message = "Each of role.policy_statements needs exactly one of actions and not_actions, and exactly one of resources and not_resources."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for i in values(var.instances) : [
+        for s in values(i.role.policy_statements) : concat(
+          [for c in s.conditions : c.test != "" && c.variable != "" && length(c.values) > 0],
+          [length(distinct([for c in s.conditions : lower("${c.test} ${c.variable}")])) == length(s.conditions)]
+        )
+      ]
+    ]))
+    error_message = "Each condition of role.policy_statements needs a test, a variable and at least one value, and a statement takes a test and variable once: give all the values in one condition."
   }
 
   validation {
@@ -486,7 +613,7 @@ variable "region" {
 }
 
 variable "tags" {
-  description = "Tags to apply to the instances and their volumes. Each one also gets a Name tag: the instance's name, and for a data volume the instance's name, a hyphen and the volume's name."
+  description = "Tags to apply to the instances, their volumes, and the roles and instance profiles made for them. An instance and a volume also get a Name tag: the instance's name, and for a data volume the instance's name, a hyphen and the volume's name."
   type        = map(string)
   default     = {}
   nullable    = false

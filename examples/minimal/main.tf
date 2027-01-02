@@ -21,10 +21,11 @@ data "aws_availability_zones" "available" {
 locals {
   region = lookup(var.regions, var.loc, "eu-west-2")
 
-  vpc_name = "vpc-${var.short}-${var.loc}-${terraform.workspace}-001"
+  role_name = "role-${var.short}-${terraform.workspace}-ec2-minimal"
+  vpc_name  = "vpc-${var.short}-${var.loc}-${terraform.workspace}-ec2-minimal"
 
   # AWS refuses a name that begins sg-, so this one begins secgrp-.
-  group_name = "secgrp-${var.short}-${var.loc}-${terraform.workspace}-001"
+  group_name = "secgrp-${var.short}-${var.loc}-${terraform.workspace}-ec2-minimal"
 }
 
 # One private subnet with no way in or out.
@@ -56,18 +57,35 @@ module "security_group" {
   }
 }
 
-# Minimal call: one instance, required inputs only. It takes IMDSv2 only, its disk is encrypted, and it
-# has no public address and no SSH key. The environment comes from the Terraform workspace
-# (terraform.workspace), not a variable.
+# The instance profile has the name of its role.
+module "iam_role" {
+  source  = "libre-devops/iam-role/aws"
+  version = "~> 6.0"
+
+  roles = {
+    (local.role_name) = {
+      description      = "Lets Session Manager reach the instance of the minimal example."
+      trust            = { services = ["ec2.amazonaws.com"] }
+      inline_policies  = { session-manager = { json = module.ec2_instance.session_manager_policy_json } }
+      instance_profile = true
+    }
+  }
+}
+
+# Minimal call: an instance that brings its own instance profile. The environment comes from the
+# Terraform workspace (terraform.workspace), not a variable.
 module "ec2_instance" {
   source = "../../"
 
   instances = {
-    "ec2-${var.short}-${var.loc}-${terraform.workspace}-001" = {
+    "ec2-${var.short}-${var.loc}-${terraform.workspace}-minimal" = {
       ami                    = module.ami.ids["AmazonLinux2023"]
       instance_type          = "t4g.nano"
       subnet_id              = module.vpc.subnet_ids["${local.vpc_name}/private-a"]
       vpc_security_group_ids = [module.security_group.ids[local.group_name]]
+
+      iam_instance_profile = module.iam_role.instance_profile_names[local.role_name]
+      role                 = { create = false }
     }
   }
 }

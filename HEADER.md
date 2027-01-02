@@ -14,7 +14,7 @@
 
 # Terraform AWS EC2 Instance
 
-EC2 instances keyed by name, with their data volumes: IMDSv2 only, encrypted disks, no public address and no SSH key unless you ask.
+EC2 instances keyed by name, each with its role and its data volumes: reached with Session Manager and through no open port, with no public address and no SSH key unless you ask.
 
 [![CI](https://github.com/libre-devops/terraform-aws-ec2-instance/actions/workflows/ci.yml/badge.svg)](https://github.com/libre-devops/terraform-aws-ec2-instance/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/libre-devops/terraform-aws-ec2-instance?sort=semver&label=release)](https://github.com/libre-devops/terraform-aws-ec2-instance/releases/latest)
@@ -26,11 +26,13 @@ EC2 instances keyed by name, with their data volumes: IMDSv2 only, encrypted dis
 ## Overview
 
 The key of the `instances` map is the instance's name, which becomes its `Name` tag. An instance needs an
-image, a type, a subnet and a security group, and gets the settings below. The subnet, the security groups,
-the instance profile and a KMS key are made elsewhere and taken by reference.
+image, a type, a subnet and a security group. The module makes its role and its instance profile, and
+[Session Manager](#getting-onto-an-instance) opens a shell on it. Each instance is built with these defaults:
 
 | Setting | Default | Why |
 |---------|---------|-----|
+| `role.create` | true | A role of the instance's own, which [holds only what it is given](#role). Set it to false to bring an instance profile in `iam_instance_profile`. |
+| `role.session_manager` | true | The five actions that Session Manager needs. Set it to false where the [whole account](#getting-onto-an-instance) has that already. |
 | `metadata_options.http_tokens` | `required` | [IMDSv2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html) only. A plain GET, which is what a server side request forgery sends, gets nothing. |
 | `metadata_options.http_put_response_hop_limit` | 1 | A container on the instance cannot get the instance's credentials. [2 lets it](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html). |
 | `metadata_options.instance_metadata_tags` | `disabled` | [The instance's tags](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/work-with-tags-in-IMDS.html) are not readable from the instance. |
@@ -40,34 +42,160 @@ the instance profile and a KMS key are made elsewhere and taken by reference.
 | `monitoring` | false | [Detailed monitoring](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/manage-detailed-monitoring.html) is charged. |
 | `disable_api_termination`, `disable_api_stop` | false | The protections are there to turn on. |
 | `ami`, `instance_type` | required | There is no default image and no default size. |
+| `vpc_security_group_ids` | required | Without one AWS attaches the [default group of the VPC](https://docs.aws.amazon.com/vpc/latest/userguide/default-security-group.html), which its instances share. |
 
 Each default can be changed for an instance. The module warns at plan when an instance answers IMDSv1, has a
 volume that is not encrypted, a public address or an SSH key, or has no instance profile.
 
-The outputs are maps. Those about an instance are keyed by its name (`ids`, `arns`, `private_ips`), and
-those about a data volume by `"<instance>/<volume>"` (`volume_ids`, `volume_arns`). `instances` holds the
-full resources.
+The outputs are maps. Those about an instance are keyed by its name (`ids`, `arns`, `private_ips`,
+`role_arns`, `role_names`, `instance_profile_names`), and those about a data volume by
+`"<instance>/<volume>"` (`volume_ids`, `volume_arns`). `session_commands` has the command that opens a shell
+on each instance, and `connect_policy_json` the policy of whoever may use it. `instances` holds the full
+resources.
+
+### Upgrading from 6.0.1
+
+An instance that has an `iam_instance_profile` needs one more line, and then plans as before:
+
+```hcl
+    (local.instance_name) = {
+      iam_instance_profile = module.iam_role.instance_profile_names[local.role_name]
+      role                 = { create = false }
+      # The rest stays as it is.
+    }
+```
+
+Without it the plan stops with an error that names the instance and the line. Two kinds of instance get no
+error, and get a role for Session Manager unless they have `role = { create = false }`:
+
+- one that had no instance profile;
+- one that takes its instance profile from a `launch_template`, which the module's own then wins over.
+
+To take up the module's role instead, take `iam_instance_profile` out and put the workload's policies in
+[`role`](#role). An instance that exists is changed where it runs, and not replaced: an
+[instance profile](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/attach-iam-role.html) can be attached
+to a running or a stopped instance. It has to be running when one instance profile takes the place of another.
 
 ### Getting onto an instance
 
 [Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html) opens a
-shell with no inbound rule, no bastion and no SSH key. The instance
-[needs](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-prerequisites.html):
-
-- SSM Agent, which [Amazon Linux 2023 and some other images have](https://docs.aws.amazon.com/systems-manager/latest/userguide/ami-preinstalled-agent.html).
-- An `iam_instance_profile` whose role has `AmazonSSMManagedInstanceCore`: `instance_profile = true` in
-  [terraform-aws-iam-role](https://github.com/libre-devops/terraform-aws-iam-role) makes it. An account with
-  [Default Host Management Configuration](https://docs.aws.amazon.com/systems-manager/latest/userguide/fleet-manager-default-host-management-configuration.html)
-  on needs none.
-- HTTPS out, through a NAT gateway or
-  [interface endpoints](https://github.com/libre-devops/terraform-aws-vpc-endpoint).
-
-Your computer needs the
-[Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html):
+shell with no inbound rule, no bastion and no SSH key. The output `session_commands` has the command:
 
 ```bash
-aws ssm start-session --target <instance id>
+aws ssm start-session --region eu-west-2 --target <instance id>
 ```
+
+Your computer needs the
+[Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html).
+The instance [needs](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-prerequisites.html):
+
+- **SSM Agent**, which [Amazon Linux 2023 and some other images have](https://docs.aws.amazon.com/systems-manager/latest/userguide/ami-preinstalled-agent.html).
+- **Permission**, which its role has. The
+  [five actions](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-create-iam-instance-profile.html)
+  do for Session Manager. The managed policy
+  [`AmazonSSMManagedInstanceCore`](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonSSMManagedInstanceCore.html)
+  is for the rest of Systems Manager, such as State Manager, Patch Manager and Inventory, and also reads
+  every parameter in the account's Parameter Store: give it in `role.policy_arns` when you use them.
+- **A way out over HTTPS**. In a private subnet that is an
+  [interface endpoint](https://github.com/libre-devops/terraform-aws-vpc-endpoint) for
+  [`ssm` and one for `ssmmessages`](https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-create-vpc.html),
+  as in the [easy example](./examples/easy). SSM Agent older than 3.3.40.0 needs
+  [`ec2messages`](https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-setting-up-messageAPIs.html)
+  as well.
+- **A security group** that lets HTTPS out to those endpoints. It needs no rule in, because SSM Agent opens
+  every connection itself. [terraform-aws-security-group](https://github.com/libre-devops/terraform-aws-security-group)
+  makes both groups in one call:
+
+```hcl
+  security_groups = {
+    (local.group_name) = {
+      vpc_id      = module.vpc.ids[local.vpc_name]
+      description = "Instance"
+      egress      = { endpoints = { security_group = local.endpoints_group, port = 443, description = "HTTPS to the VPC endpoints" } }
+    }
+    (local.endpoints_group) = {
+      vpc_id      = module.vpc.ids[local.vpc_name]
+      description = "VPC endpoints"
+      ingress     = { instance = { security_group = local.group_name, port = 443, description = "HTTPS from the instance" } }
+    }
+  }
+```
+
+DNS and the metadata service need no rule:
+[security groups do not filter them](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html).
+
+An agent that finds no way out when the instance starts [tries again after five minutes](https://github.com/aws/amazon-ssm-agent/blob/mainline/agent/hibernation/hibernation.go).
+`depends_on` with the security groups and the endpoints on the module call saves that wait.
+
+**Who may open a session.** `connect_policy_json` is an IAM policy for the people who work on these
+instances, and `connect_policy_json_by_instance` has one for each. It allows a shell on the instances of
+this module and on no other, and lets nobody into
+[somebody else's session](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-restrict-access-examples.html).
+It allows [no other session document](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-specify-session-document.html),
+so no port forwarding and no SSH:
+[terraform-aws-ssm-session](https://github.com/libre-devops/terraform-aws-ssm-session) has those. The list of
+instances in the console takes
+[more permissions](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-restrict-access-quickstart.html).
+
+```hcl
+module "operators" {
+  source  = "libre-devops/iam-role/aws"
+  version = "~> 6.0"
+
+  roles = {
+    "role-ldo-prd-operator" = {
+      trust           = { aws_principals = [local.sign_in_role_arn] }
+      inline_policies = { connect = { json = module.ec2_instance.connect_policy_json } }
+    }
+  }
+}
+```
+
+Where the account encrypts sessions with a KMS key of its own, the instance's role
+[needs `kms:Decrypt`](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-create-iam-instance-profile.html)
+with that key and the person `kms:GenerateDataKey`. Where it keeps session logs, the role needs to write to
+the bucket or log group. Both go in `role.policy_statements`.
+
+**For the whole account.**
+[Default Host Management Configuration](https://docs.aws.amazon.com/systems-manager/latest/userguide/fleet-manager-default-host-management-configuration.html)
+lets Systems Manager manage every instance of an account and Region that takes IMDSv2, with no instance
+profile. `ssm.default_host_management` in
+[terraform-aws-account-baseline](https://github.com/libre-devops/terraform-aws-account-baseline) turns it on.
+The agent tries the instance's own role first, so in such an account set
+`role = { session_manager = false }`: the role is then for the workload alone, and the account's
+configuration does the rest. It can take up to 30 minutes to reach an instance.
+
+### Role
+
+The role trusts `ec2.amazonaws.com` and has the policy for Session Manager. What the workload calls goes in
+`role`. Some modules have the policy ready as an output, and `role.policies` takes it:
+
+```hcl
+      role = {
+        policies = {
+          read-uploads  = module.s3.read_policy_json_by_bucket[local.bucket_name]
+          read-settings = module.ssm_parameter.read_policy_json_by_parameter[local.parameter_name]
+        }
+        policy_statements = {
+          ReadOrders = { actions = ["dynamodb:GetItem", "dynamodb:Query"], resources = [local.orders_table_arn] }
+        }
+        policy_arns = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
+      }
+```
+
+The role and its instance profile are named after the instance. IAM has
+[one set of names for the whole account](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html),
+whatever the Region, and takes 64 characters without spaces there. So an instance of the same name in a
+second Region needs a `role.name`, and so does one with a longer name. Whoever runs the apply needs
+permission to make roles, and to
+[pass them to EC2](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2.html).
+
+With an instance profile of your own, the output `session_manager_policy_json` is the policy for Session
+Manager and `assume_role_policy_json` the trust policy.
+
+`role = { create = false }` on an instance that has the module's role deletes the role, and the instance goes
+on naming an instance profile that is no longer there. Give it another in `iam_instance_profile`, or
+[detach the old one](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/attach-iam-role.html).
 
 ### Data volumes
 
@@ -111,7 +239,8 @@ User data is clear text in the state and anything on the instance can read it. K
 
 ### Tags
 
-The module's tags and the instance's go on the instance, its root volume and its data volumes. The provider
+The module's tags and the instance's go on the instance, its root volume and its data volumes. The role and the
+instance profile take the module's tags and those in `role.tags`. The provider
 tags the root volume just after it is made, and only its own `default_tags` go with the request itself. Where
 an organisation policy refuses untagged volumes, put the tags it asks for there.
 
@@ -140,9 +269,12 @@ Public IPv4 addresses are charged as well.
 | Managed disk (OS and data) | EBS volume (root and data) | `root_block_device` and `volumes`. |
 | Azure Disk Encryption, encryption at host | EBS encryption with a KMS key | On by default. A key of your own comes from [terraform-aws-kms-key](https://github.com/libre-devops/terraform-aws-kms-key). |
 | Custom data, VM extension (custom script) | User data | `user_data`, on the first boot only. |
-| Managed identity | Instance profile and its role | [terraform-aws-iam-role](https://github.com/libre-devops/terraform-aws-iam-role). |
-| Azure Bastion, Microsoft Entra ID SSH login | Session Manager, EC2 Instance Connect | No bastion to deploy. |
-| Network interface and NSG | Network interface and security groups | [terraform-aws-security-group](https://github.com/libre-devops/terraform-aws-security-group). |
+| System-assigned managed identity | The role and instance profile that the module makes | `role`, on by default. |
+| User-assigned managed identity | An instance profile that you bring | `iam_instance_profile`, from [terraform-aws-iam-role](https://github.com/libre-devops/terraform-aws-iam-role). |
+| Azure Bastion, Microsoft Entra ID SSH login | Session Manager | `session_commands`. No bastion to deploy. |
+| Virtual Machine Administrator Login role | IAM policy for Session Manager | `connect_policy_json`. |
+| Private endpoint | Interface VPC endpoint | [terraform-aws-vpc-endpoint](https://github.com/libre-devops/terraform-aws-vpc-endpoint). |
+| Network interface and NSG | Network interface and security groups | `vpc_security_group_ids`, from [terraform-aws-security-group](https://github.com/libre-devops/terraform-aws-security-group). |
 | Azure Instance Metadata Service | Instance Metadata Service (IMDSv2) | `metadata_options`. |
 | Spot virtual machine | Spot Instance | `instance_market_options`. |
 | Availability zone, availability set | Availability Zone, placement group | The subnet decides the zone. A placement group is taken by reference. |
@@ -157,7 +289,7 @@ Libre DevOps Azure module: [terraform-azurerm-linux-vm](https://github.com/libre
 ```hcl
 module "ec2_instance" {
   source  = "libre-devops/ec2-instance/aws"
-  version = "~> 6.0"
+  version = "~> 6.1"
 
   tags = module.tags.tags
 
@@ -166,17 +298,14 @@ module "ec2_instance" {
       ami                    = module.ami.ids["AmazonLinux2023"]
       instance_type          = "t4g.small"
       subnet_id              = module.vpc.subnet_ids["${local.vpc_name}/private-a"]
-      availability_zone      = module.vpc.subnet_availability_zones["${local.vpc_name}/private-a"]
       vpc_security_group_ids = [module.security_group.ids[local.group_name]]
-      iam_instance_profile   = module.iam_role.instance_profile_names[local.role_name]
-
-      volumes = {
-        data = { device_name = "/dev/sdf", size = 50 }
-      }
     }
   }
 }
 ```
+
+`terraform output session_commands` then has the command that opens a shell on it, and
+`role = { policies = { ... } }` gives it what the workload needs.
 
 The image's id comes from [terraform-aws-ami-calculator](https://github.com/libre-devops/terraform-aws-ami-calculator),
 which finds the newest image of an operating system by its short name. A newer image replaces the instance
@@ -184,11 +313,14 @@ at the next apply. To stay on one image, pin it there with `name`.
 
 ## Examples
 
-- [`examples/minimal`](./examples/minimal) - one instance in a private subnet with no way in or out.
-- [`examples/complete`](./examples/complete) - an instance that Session Manager can reach through a NAT
-  gateway, with a role, a data volume that its user data formats and mounts, and tags.
+- [`examples/easy`](./examples/easy) - one instance in a private subnet with no way to the internet, and the
+  two VPC endpoints through which Session Manager reaches it.
+- [`examples/minimal`](./examples/minimal) - the smallest call for an instance that brings its own instance
+  profile.
+- [`examples/complete`](./examples/complete) - a data volume that user data formats and mounts, a role that
+  reads a parameter, a way to the package repositories, and a role for a person who may open a session.
 
-Both are billed while they exist.
+All three are billed while they exist. Each README has what an hour costs.
 
 ## Terraform policy
 
@@ -223,7 +355,7 @@ PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSSc
 `just apply`, `just destroy`, `just e2e`, `just test`, `just policy` (the Terraform policies and
 their tests; needs tfpolicy), and `just docs` (the plan/apply/destroy
 recipes mirror the action; `just e2e` applies an example then always destroys it, defaulting to
-`minimal`, so nothing is left running). Releasing is also `just`:
+`easy`, so nothing is left running). Releasing is also `just`:
 `just increment-release [patch|minor|major]` bumps, tags, and publishes a GitHub release, and the
 Terraform Registry picks up the tag.
 
