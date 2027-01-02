@@ -157,17 +157,17 @@ module "security_group" {
 # session runs through.
 module "vpc_endpoint" {
   source  = "libre-devops/vpc-endpoint/aws"
-  version = "~> 6.0"
+  version = "~> 6.1"
 
   region = local.region
   tags   = module.tags.tags
 
-  vpc_endpoints = {
-    for service in ["ssm", "ssmmessages"] : "vpce-${var.short}-${var.loc}-${terraform.workspace}-ec2-easy-${service}" => {
+  presets = {
+    session = {
       vpc_id             = module.vpc.ids[local.vpc_name]
-      service            = service
       subnet_ids         = [module.vpc.subnet_ids["${local.vpc_name}/private-a"]]
       security_group_ids = [module.security_group.ids[local.endpoints_group]]
+      services           = ["session-manager"]
     }
   }
 }
@@ -219,7 +219,7 @@ module "ec2_instance" {
 | <a name="module_security_group"></a> [security\_group](#module\_security\_group) | libre-devops/security-group/aws | ~> 6.0 |
 | <a name="module_tags"></a> [tags](#module\_tags) | libre-devops/tags/aws | ~> 6.0 |
 | <a name="module_vpc"></a> [vpc](#module\_vpc) | libre-devops/vpc/aws | ~> 6.0 |
-| <a name="module_vpc_endpoint"></a> [vpc\_endpoint](#module\_vpc\_endpoint) | libre-devops/vpc-endpoint/aws | ~> 6.0 |
+| <a name="module_vpc_endpoint"></a> [vpc\_endpoint](#module\_vpc\_endpoint) | libre-devops/vpc-endpoint/aws | ~> 6.1 |
 
 ## Resources
 
