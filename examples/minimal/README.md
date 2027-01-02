@@ -35,8 +35,6 @@ The image is the one [the public parameter](https://docs.aws.amazon.com/linux/al
 newer image replaces the instance at the next apply: give `images` in the `ami` module a name to stay
 on one.
 
-The plan warns that the VPC has no flow log, which a test VPC can do without.
-
 [![Terraform Registry](https://img.shields.io/badge/registry-libre--devops-7B42BC?logo=terraform&logoColor=white)](https://registry.terraform.io/namespaces/libre-devops)
 
 <!-- BEGIN_TF_DOCS -->
