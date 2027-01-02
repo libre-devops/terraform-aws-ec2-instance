@@ -111,6 +111,8 @@ locals {
   group_name      = "secgrp-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete"
   endpoints_group = "secgrp-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete-endpoints"
 
+  s3_endpoint_name = "vpce-${var.short}-${var.loc}-${terraform.workspace}-ec2-complete-s3"
+
   # The package repositories of Amazon Linux 2023 are a bucket in each Region. dnf does not sign its
   # requests, so the principal is everybody, who can read that bucket and no other.
   # https://repost.aws/knowledge-center/ec2-al1-al2-update-yum-without-internet
@@ -145,7 +147,6 @@ module "tags" {
 
 # --- The network: one private subnet with no way to the internet ----------------------------------------
 
-# The S3 endpoint is the way to the package repositories.
 module "vpc" {
   source  = "libre-devops/vpc/aws"
   version = "~> 6.0"
@@ -160,8 +161,27 @@ module "vpc" {
       subnets = {
         "private-a" = { cidr_block = cidrsubnet(var.cidr_block, 8, 0), availability_zone = data.aws_availability_zones.available.names[0] }
       }
+    }
+  }
+}
 
-      gateway_endpoints = { s3 = { policy = local.repositories_policy } }
+# The way to the package repositories: a gateway endpoint for S3, which has no charge and works through the
+# route table of the subnet. It is a call of its own because the instance's security group needs its prefix
+# list, and the interface endpoints below need the other security group.
+module "s3_endpoint" {
+  source  = "libre-devops/vpc-endpoint/aws"
+  version = "~> 6.0"
+
+  region = local.region
+  tags   = module.tags.tags
+
+  vpc_endpoints = {
+    (local.s3_endpoint_name) = {
+      vpc_id            = module.vpc.ids[local.vpc_name]
+      vpc_endpoint_type = "Gateway"
+      service           = "s3"
+      route_table_ids   = [module.vpc.route_table_ids["${local.vpc_name}/private"]]
+      policy            = local.repositories_policy
     }
   }
 }
@@ -182,7 +202,7 @@ module "security_group" {
 
       egress = {
         endpoints = { security_group = local.endpoints_group, port = 443, description = "HTTPS to the VPC endpoints" }
-        packages  = { prefix_list_id = module.vpc.gateway_endpoint_prefix_list_ids["${local.vpc_name}/s3"], port = 443, description = "HTTPS to the package repositories in S3" }
+        packages  = { prefix_list_id = module.s3_endpoint.prefix_list_ids[local.s3_endpoint_name], port = 443, description = "HTTPS to the package repositories in S3" }
       }
     }
 
@@ -323,6 +343,7 @@ module "operator_role" {
 | <a name="module_ami"></a> [ami](#module\_ami) | libre-devops/ami-calculator/aws | ~> 6.0 |
 | <a name="module_ec2_instance"></a> [ec2\_instance](#module\_ec2\_instance) | ../../ | n/a |
 | <a name="module_operator_role"></a> [operator\_role](#module\_operator\_role) | libre-devops/iam-role/aws | ~> 6.0 |
+| <a name="module_s3_endpoint"></a> [s3\_endpoint](#module\_s3\_endpoint) | libre-devops/vpc-endpoint/aws | ~> 6.0 |
 | <a name="module_security_group"></a> [security\_group](#module\_security\_group) | libre-devops/security-group/aws | ~> 6.0 |
 | <a name="module_ssm_parameter"></a> [ssm\_parameter](#module\_ssm\_parameter) | libre-devops/ssm-parameter/aws | ~> 6.0 |
 | <a name="module_tags"></a> [tags](#module\_tags) | libre-devops/tags/aws | ~> 6.0 |
